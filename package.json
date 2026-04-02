@@ -1,0 +1,20 @@
+{
+  "name": "pi-move-session",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "scripts": {
+    "check": "echo 'No package-level checks configured yet'"
+  },
+  "peerDependencies": {
+    "@mariozechner/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./.pi/extensions/move-session/index.ts"
+    ]
+  }
+}
