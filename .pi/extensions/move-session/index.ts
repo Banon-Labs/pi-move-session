@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@mariozechner/pi-coding-agent";
 
@@ -9,8 +10,24 @@ type PreparedMove = {
   sessionFile: string;
 };
 
+function expandHome(rawTarget: string): string {
+  const trimmed = rawTarget.trim();
+  const home = process.env.HOME;
+
+  if (!home) {
+    return trimmed;
+  }
+  if (trimmed === "~") {
+    return home;
+  }
+  if (trimmed.startsWith("~/")) {
+    return path.join(home, trimmed.slice(2));
+  }
+  return trimmed;
+}
+
 function normalizeTarget(rawTarget: string, cwd: string): string {
-  return path.resolve(cwd, rawTarget.trim());
+  return path.resolve(cwd, expandHome(rawTarget));
 }
 
 function shellQuote(value: string): string {
@@ -19,6 +36,58 @@ function shellQuote(value: string): string {
 
 function formatLaunchCommand(targetDir: string, sessionFile: string): string {
   return `cd ${shellQuote(targetDir)} && pi --session ${shellQuote(sessionFile)}`;
+}
+
+function extractTextContent(content: unknown): string {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return "";
+  }
+
+  return content
+    .filter((item): item is { type: string; text: string } => {
+      return typeof item === "object" && item !== null && "type" in item && "text" in item && item.type === "text" && typeof item.text === "string";
+    })
+    .map((item) => item.text)
+    .join(" ");
+}
+
+function truncatePreview(text: string, maxLength = 48): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized) {
+    return "recent work";
+  }
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxLength)}[trunc ${normalized.length - maxLength}]`;
+}
+
+function getLastMessagePreview(ctx: ExtensionCommandContext): string {
+  const branch = [...ctx.sessionManager.getBranch()].reverse();
+
+  for (const preferredRole of ["user", "assistant"] as const) {
+    for (const entry of branch) {
+      if (entry.type !== "message") {
+        continue;
+      }
+
+      const message = entry.message as { role?: string; content?: unknown };
+      if (message.role !== preferredRole) {
+        continue;
+      }
+
+      const preview = truncatePreview(extractTextContent(message.content));
+      if (!preview || preview.startsWith("/move-session")) {
+        continue;
+      }
+      return preview;
+    }
+  }
+
+  return "recent work";
 }
 
 function annotateForkedSession(
@@ -111,20 +180,57 @@ async function prepareMove(targetDir: string, ctx: ExtensionCommandContext): Pro
   return forkOrSeedSession(sourceSessionFile, targetDir, ctx);
 }
 
-function scheduleTmuxHandoff(prepared: PreparedMove): boolean {
+async function writeBootstrapScript(): Promise<string> {
+  const scriptPath = path.join(os.tmpdir(), "pi-move-session-bootstrap.js");
+  const source = `
+const { spawn } = require("node:child_process");
+const targetDir = process.argv[2];
+const sessionFile = process.argv[3];
+const preview = process.argv[4] || "recent work";
+let elapsed = 0;
+const clearScreen = () => process.stdout.write("\\x1b[2J\\x1b[H");
+const render = () => {
+  clearScreen();
+  process.stdout.write(
+    "I'm now starting up pi with the session containing the last message \\\"" + preview + "\\\"\\n" +
+    "Waiting for Pi for: " + elapsed + "s\\n"
+  );
+};
+render();
+const timer = setInterval(() => {
+  elapsed += 1;
+  render();
+  if (elapsed >= 1) {
+    clearInterval(timer);
+    process.chdir(targetDir);
+    const child = spawn("pi", ["--session", sessionFile], { stdio: "inherit" });
+    child.on("exit", (code) => process.exit(code ?? 0));
+    child.on("error", (error) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(1);
+    });
+  }
+}, 1000);
+`;
+  await fs.writeFile(scriptPath, source, { mode: 0o700 });
+  return scriptPath;
+}
+
+async function scheduleTmuxHandoff(prepared: PreparedMove, preview: string): Promise<boolean> {
   const pane = process.env.TMUX_PANE;
   if (!pane) {
     return false;
   }
 
-  const script = [
+  const bootstrapPath = await writeBootstrapScript();
+  const bootstrapCommand = `${shellQuote(process.execPath)} ${shellQuote(bootstrapPath)} ${shellQuote(prepared.targetDir)} ${shellQuote(prepared.sessionFile)} ${shellQuote(preview)}`;
+
+  const helperScript = [
     'const { execFileSync } = require("node:child_process");',
     'const pane = process.argv[1];',
     'const parentPid = Number(process.argv[2]);',
     'const targetDir = process.argv[3];',
-    'const sessionFile = process.argv[4];',
-    `const shellQuote = (value) => "'" + value.replace(/'/g, "'\\\"'\\\"'") + "'";`,
-    'const launchCommand = "cd " + shellQuote(targetDir) + " && pi --session " + shellQuote(sessionFile);',
+    'const command = process.argv[4];',
     'const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));',
     'const isAlive = (pid) => {',
     '  try {',
@@ -134,10 +240,9 @@ function scheduleTmuxHandoff(prepared: PreparedMove): boolean {
     '    return false;',
     '  }',
     '};',
-    'const tmux = (args) => execFileSync("tmux", args, { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();',
     'const paneExists = () => {',
     '  try {',
-    '    tmux(["display-message", "-p", "-t", pane, "#{pane_id}"]);',
+    '    execFileSync("tmux", ["display-message", "-p", "-t", pane, "#{pane_id}"], { stdio: "ignore" });',
     '    return true;',
     '  } catch {',
     '    return false;',
@@ -149,20 +254,12 @@ function scheduleTmuxHandoff(prepared: PreparedMove): boolean {
     '    await sleep(50);',
     '  }',
     '  await sleep(150);',
-    '  if (!paneExists()) {',
-    '    process.exit(0);',
-    '  }',
-    '  const paneDead = tmux(["display-message", "-p", "-t", pane, "#{pane_dead}"]) === "1";',
-    '  if (paneDead) {',
-    '    execFileSync("tmux", ["respawn-pane", "-k", "-t", pane, "-c", targetDir, "pi --session " + shellQuote(sessionFile)], { stdio: "ignore" });',
-    '    process.exit(0);',
-    '  }',
-    '  execFileSync("tmux", ["send-keys", "-t", pane, "-l", launchCommand], { stdio: "ignore" });',
-    '  execFileSync("tmux", ["send-keys", "-t", pane, "Enter"], { stdio: "ignore" });',
+    '  if (!paneExists()) process.exit(0);',
+    '  execFileSync("tmux", ["respawn-pane", "-k", "-t", pane, "-c", targetDir, command], { stdio: "ignore" });',
     '})().catch(() => process.exit(1));',
   ].join("\n");
 
-  const helper = spawn(process.execPath, ["-e", script, pane, String(process.pid), prepared.targetDir, prepared.sessionFile], {
+  const helper = spawn(process.execPath, ["-e", helperScript, pane, String(process.pid), prepared.targetDir, bootstrapCommand], {
     detached: true,
     stdio: "ignore",
   });
@@ -174,7 +271,7 @@ export default function moveSessionExtension(pi: ExtensionAPI) {
   pi.registerCommand("move-session", {
     description: "Move the current session into another directory and relaunch Pi there in tmux",
     handler: async (args, ctx) => {
-      const rawTarget = args.trim() || (await ctx.ui.input("Target directory", "../other-project"))?.trim() || "";
+      const rawTarget = args.trim() || (await ctx.ui.input("Target directory", "~/other-project"))?.trim() || "";
 
       if (!rawTarget) {
         ctx.ui.notify("Usage: /move-session <target-directory>", "error");
@@ -183,7 +280,8 @@ export default function moveSessionExtension(pi: ExtensionAPI) {
 
       try {
         const prepared = await prepareMove(normalizeTarget(rawTarget, ctx.cwd), ctx);
-        const scheduled = scheduleTmuxHandoff(prepared);
+        const preview = getLastMessagePreview(ctx);
+        const scheduled = await scheduleTmuxHandoff(prepared, preview);
 
         if (!scheduled) {
           ctx.ui.notify(

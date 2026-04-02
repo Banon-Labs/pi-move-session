@@ -16,6 +16,8 @@ The package manifest exposes:
 
 - `/move-session <target-directory>`
 
-In tmux, the command prepares a target session, exits the current Pi process, and relaunches Pi in the same pane rooted at the destination directory.
+Supported targets include normal relative/absolute paths plus `~/...` home-directory shortcuts.
+
+In tmux, the command prepares a target session, shows a short startup interstitial that previews the last message, and relaunches Pi in the same pane rooted at the destination directory.
 
 Outside tmux, it falls back to preparing the target session and showing the exact `pi --session` resume command needed to continue manually.
