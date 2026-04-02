@@ -1,0 +1,8 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "server",
+  "dolt_server_port": 35291,
+  "dolt_database": "pms",
+  "project_id": "2b49df96-d09c-435b-9498-f43581801034"
+}
