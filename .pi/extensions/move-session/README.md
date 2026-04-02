@@ -9,7 +9,7 @@ This repo contains a project-local Pi extension at `.pi/extensions/move-session/
 - forks the current persisted Pi session into the target directory with `SessionManager.forkFrom(...)`
 - falls back to seeding a fresh target session when the source session has no transferable persisted history yet
 - appends a handoff note into the new session file
-- prefills the editor with the exact `cd ... && pi --session ...` launch command for the prepared target session
+- shows the exact `cd ... && pi --session ...` resume command in a notification instead of injecting shell text into the Pi editor
 
 ## Loading
 
@@ -19,7 +19,7 @@ Pi auto-discovers project-local extensions from `.pi/extensions/*/index.ts`, so 
 
 1. Start `pi` inside a tmux pane from this repo.
 2. Run `/move-session ../pi-inline-format`.
-3. Verify Pi shows a success notification with a `cd ... && pi --session ...` command and that the editor is prefilled with the same command.
+3. Verify Pi shows a success notification with a `cd ... && pi --session ...` resume command and that the Pi editor remains clean.
 4. Verify the referenced target session file exists and contains the `/move-session` handoff note.
 
 This matches the interactive smoke workflow used during development and keeps ANSI-preserved tmux capture verification straightforward.

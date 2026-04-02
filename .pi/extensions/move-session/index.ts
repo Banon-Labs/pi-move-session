@@ -95,7 +95,7 @@ async function prepareMove(targetDir: string, ctx: ExtensionCommandContext): Pro
 
 export default function moveSessionExtension(pi: ExtensionAPI) {
   pi.registerCommand("move-session", {
-    description: "Fork the current session into another directory and prefill a launch command",
+    description: "Prepare a session in another directory and show how to resume it",
     handler: async (args, ctx) => {
       const rawTarget = args.trim() || (await ctx.ui.input("Target directory", "../other-project"))?.trim() || "";
 
@@ -106,9 +106,8 @@ export default function moveSessionExtension(pi: ExtensionAPI) {
 
       try {
         const prepared = await prepareMove(normalizeTarget(rawTarget, ctx.cwd), ctx);
-        ctx.ui.setEditorText(prepared.launchCommand);
         ctx.ui.notify(
-          `Forked session ready for ${prepared.targetDir}. Launch with: ${prepared.launchCommand}`,
+          `Forked session ready for ${prepared.targetDir}. Resume from a shell with: ${prepared.launchCommand}`,
           "info",
         );
       } catch (error) {

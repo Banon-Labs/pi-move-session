@@ -16,4 +16,4 @@ The package manifest exposes:
 
 - `/move-session <target-directory>`
 
-The command prepares a target session, appends a handoff note, and prefills the exact `pi --session` launch command needed to continue in the destination directory.
+The command prepares a target session, appends a handoff note, and shows the exact `pi --session` resume command in a notification without injecting shell text into the Pi editor.
