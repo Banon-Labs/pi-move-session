@@ -1,0 +1,15 @@
+{
+  "name": "pi-extension-move-session",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "check": "echo 'No local extension checks configured yet'",
+    "smoke": "echo 'Load via project-local .pi/extensions auto-discovery in pi'"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
